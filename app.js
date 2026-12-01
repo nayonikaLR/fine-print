@@ -553,7 +553,7 @@ function firstCalc() {
   const income = base + num("fyextra"), parent = chk("fyparent"), premIn = mode === "doc" && chk("fypremin");
   const loans = sch.c.payStudent + (parent ? 0 : sch.c.payPlus), health = (premIn ? 0 : plan.prem) + ic.spent / 12, housing = lease.monthly;
   const fixed = housing + loans + health, left0 = Math.max(0, income - fixed);
-  const rows = BUDGET.map(([id, label, t, w]) => { const rec = Math.round((left0 * w) / 100 / 5) * 5, typed = txt(`fb_${id}`); return { id, label, t, rec, use: typed === "" ? rec : num(`fb_${id}`), typed: typed !== "" }; });
+  const rows = BUDGET.map(([id, label, t, w]) => { const rec = Math.max(0, Math.floor((left0 * w) / 100 / 5) * 5), typed = txt(`fb_${id}`); return { id, label, t, rec, use: typed === "" ? rec : num(`fb_${id}`), typed: typed !== "" }; });
   const variable = rows.reduce((s, r) => s + r.use, 0), recTotal = rows.reduce((s, r) => s + r.rec, 0), spend = fixed + variable, left = income - spend;
   const sumT = (t) => rows.filter((r) => r.t === t).reduce((s, r) => s + r.use, 0);
   return { o, oc, sch, plan, ic, lease, op, si, pl, scen, mode, parent, premIn, income, base, loans, health, housing, fixed, rows, variable, recTotal, spend, left, gm: oc.gross / 12, needs: housing + loans + health + sumT("n"), wants: sumT("w"), saves: sumT("s") };
@@ -670,7 +670,7 @@ function parentUpdate() {
 const CAMPUS_TOOLS = [["first", "My First Year", "See pay, rent, loans and health costs in one monthly budget."], ["aid", "Aid Decoder", "Compare award letters by true cost: free money vs. loans, interest, and the monthly payment."], ["appeal", "Aid Appeal", "Write a polite, complete appeal letter asking the school to reconsider aid."], ["bill", "Bill Decoder", "Check a medical bill against your insurance EOB and get a dispute note."], ["offer", "Offer Decoder", "Compare job offers by real take-home pay and get a negotiation script."], ["lease", "Lease Decoder", "Scan a lease for auto-renewal, fees and other red flags."], ["ins", "Insurance Decoder", "Compare two health plans across a healthy year, an injury and surgery."], ["parent", "Parent Guide", "Explain Parent PLUS in English, Spanish, Hindi, Urdu and Tamil."]];
 function campusHTML() {
   return `<div class="demo"><div class="col"><div class="tag">Advisor setup</div>
-    ${textField("cschool", "Campus / office", "Penn State Altoona")}${textField("cname", "Advisor name", "[Your name]")}${textField("cmail", "Contact email", "advisor@school.edu")}
+    ${textField("cschool", "Campus / office", "Your campus or office")}${textField("cname", "Advisor name", "[Your name]")}${textField("cmail", "Contact email", "advisor@school.edu")}
     <div class="tag" style="margin-top:12px">Include in the handout</div><div class="check">${CAMPUS_TOOLS.map(([k, n], i) => cbox("ct" + k, n, i < 6)).join("")}</div>
     <label for="cnote"><span>Note to students</span></label>${area("cnote", "Bring your award letter, a recent bill, or your lease to our next session and we will walk through it together.", "", 90)}</div>
     <div class="col"><div class="tag">Handout preview</div><div class="out" id="chand"></div><div class="row2">${copyBtn("chand", "Copy handout")}</div>
@@ -857,7 +857,13 @@ function parseLease(text) {
 }
 /* ---- run a drop ---- */
 const DZ = {
-  aid(text) { D.apaste = text; save(); const t = $("#apaste"); if (t) t.value = text; $("#aread").click(); return null; },
+  aid(text) {
+    D.apaste = text; save(); const t = $("#apaste"); if (t) t.value = text; $("#aread").click();
+    const { got, found } = parseLetter(text);
+    if (!found.length) return warnMsg("No award amounts found", "Look for lines like \"Subsidized Loan $3,500\". You can paste the text into the box below, or type the numbers in.");
+    const sch = txt(`a${+val("afill") || 0}n`) || "School " + ((+val("afill") || 0) + 1);
+    return okMsg(`Read ${found.length} award line${found.length === 1 ? "" : "s"} into ${esc(sch)}`, !got.coa ? warnMsg("No cost of attendance found", "Type it into the column so the net cost is right.") : "") + `<p class="fine">The lines it used are listed under "Read my letter" below.</p>`;
+  },
   lease(text) {
     D.ltext = text; const { got, found } = parseLease(text); ["lapp", "ladmin", "lpet", "lmo"].forEach((k) => { if (!(k in got)) D[k] = 0; }); Object.assign(D, got); save(); const t = $("#ltext"); if (t) t.value = text; syncInputs(); leaseUpdate();
     return okMsg("Lease read", `<p class="fine">Read ${text.length.toLocaleString()} characters. Red flags are listed under the box.</p>` + (found.length ? readTable(found) + warnMsg("Check the cost boxes", "Utilities are rarely in a lease, so that box keeps its starting guess. Fix anything that looks off.") : warnMsg("No dollar amounts found", "The red flags still work. Type rent, deposit and fees into the boxes on the right.")));
@@ -867,7 +873,8 @@ const DZ = {
     texts.forEach((t) => { const r = parseBill(t); Object.entries(r.got).forEach(([k, v]) => { if (!(k in all)) all[k] = v; }); found.push(...r.found); types.push(r.isEOB ? "EOB" : "bill"); });
     if (!found.length) return warnMsg("No amounts found", "Make sure the file shows labels like Amount billed, Allowed amount, Plan paid and You owe. You can type the numbers in below.");
     Object.assign(D, all); save(); syncInputs(); billUpdate();
-    const miss = ["bbilled", "ballowed", "bpaid", "bowe", "bdemand"].filter((k) => !(k in all)).map((k) => BILL_RULES.find((r) => r[0] === k)[1]);
+    window.BILL_SEEN = window.BILL_SEEN || new Set(); Object.keys(all).forEach((k) => window.BILL_SEEN.add(k)); /* remember fields filled by earlier drops */
+    const miss = ["bbilled", "ballowed", "bpaid", "bowe", "bdemand"].filter((k) => !window.BILL_SEEN.has(k)).map((k) => BILL_RULES.find((r) => r[0] === k)[1]);
     return okMsg("Read " + types.join(" and "), (miss.length ? warnMsg("Still needed", miss.join(", ") + ". Drop the other document too, or type them in.") : "") + readTable(found));
   },
   offer(text) {
@@ -931,7 +938,7 @@ async function handleDrop(kind, files) {
     if (html) msg(html); else msg("");
     if (list.some((f) => /image|png|jpe?g|webp/i.test(f.type + f.name))) msg(document.getElementById(`dzmsg-${kind}`).innerHTML + warnMsg("Photo read by text recognition", "Photos can misread digits. Double-check every amount."));
   } catch (err) {
-    msg(warnMsg("Could not read that file", (err && err.message ? err.message : "Unknown error") + (kind === "aid" || kind === "lease" ? " You can still paste the text into the box." : " You can still type the numbers in below.")));
+    msg(warnMsg("Could not read that file", (typeof err === "string" ? err : err && err.message ? err.message : "The reader could not process this file. Try a clearer photo or a JPG, or paste or type the text instead.") + (kind === "aid" || kind === "lease" ? " You can still paste the text into the box." : " You can still type the numbers in below.")));
   }
 }
 document.addEventListener("click", (e) => { const d = e.target.closest(".drop"); if (d && !e.target.classList.contains("dzfile")) d.querySelector(".dzfile").click(); });
